@@ -1,0 +1,57 @@
+name: hunter-proof
+
+# Runs a real browser through a recording MITM proxy on a GitHub-hosted runner.
+# Trigger: Actions tab -> hunter-proof -> Run workflow. The Actions page works in
+# a phone browser, so a run can be started from a phone with no laptop.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: URL to open
+        required: false
+        default: https://example.com
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install browser, proxy and virtual display
+        run: |
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet playwright mitmproxy
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+
+      - name: Drive a headed browser through the proxy
+        env:
+          TARGET_URL: ${{ inputs.url || 'https://example.com' }}
+        run: xvfb-run -a python capture.py
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshot
+          path: out/screenshot.png
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload recorded request/response pair
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: proxy-flows
+          path: out/flows.jsonl
+          retention-days: 14
+          if-no-files-found: warn
