@@ -5,9 +5,11 @@ Outputs in ./out:
   screenshot.png   full-page render of the target URL
   flows.jsonl      one JSON object per proxied request/response
   summary.json     what ran and what came back
+  proxy.log        proxy stdout/stderr, for diagnosis when it fails
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,6 +21,7 @@ PORT = int(os.environ.get("PROXY_PORT", "8080"))
 OUT = Path("out")
 OUT.mkdir(exist_ok=True)
 FLOWS = OUT / "flows.jsonl"
+LOG = OUT / "proxy.log"
 
 ADDON = r'''
 import json, os
@@ -43,11 +46,13 @@ def response(flow: http.HTTPFlow) -> None:
 addon_path = OUT / "recorder.py"
 addon_path.write_text(ADDON, encoding="utf-8")
 
-env = dict(os.environ, FLOW_PATH=str(FLOWS.resolve()))
-proxy = subprocess.Popen(
-    [sys.executable, "-m", "mitmdump", "-q", "-p", str(PORT), "-s", str(addon_path)],
-    env=env,
-)
+
+def proxy_command():
+    """mitmproxy ships a mitmdump console script; newer releases have no -m module."""
+    exe = shutil.which("mitmdump")
+    if exe:
+        return [exe]
+    return [sys.executable, "-c", "from mitmproxy.tools.main import mitmdump; mitmdump()"]
 
 
 def port_open(port, timeout=40.0):
@@ -60,11 +65,23 @@ def port_open(port, timeout=40.0):
     return False
 
 
+env = dict(os.environ, FLOW_PATH=str(FLOWS.resolve()))
+log_handle = LOG.open("w", encoding="utf-8")
+proxy = subprocess.Popen(
+    proxy_command() + ["-q", "-p", str(PORT), "-s", str(addon_path)],
+    env=env,
+    stdout=log_handle,
+    stderr=subprocess.STDOUT,
+)
+
 status = None
 title = ""
 shot = OUT / "screenshot.png"
 try:
     if not port_open(PORT):
+        log_handle.flush()
+        print("--- proxy.log ---")
+        print(LOG.read_text(encoding="utf-8", errors="replace")[-2000:])
         raise SystemExit("proxy did not start on port %d" % PORT)
 
     from playwright.sync_api import sync_playwright
@@ -91,6 +108,7 @@ finally:
         proxy.wait(timeout=10)
     except subprocess.TimeoutExpired:
         proxy.kill()
+    log_handle.close()
 
 flows = []
 if FLOWS.exists():
