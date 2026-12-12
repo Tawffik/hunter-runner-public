@@ -36,6 +36,12 @@ def response(flow: http.HTTPFlow) -> None:
         "url": flow.request.pretty_url,
         "status": resp.status_code if resp else None,
         "request_headers": dict(flow.request.headers),
+        # The body is where a POST or a PATCH carries its parameters. Without it the log answers
+        # "which query names were in the URL" and cannot answer "which fields were in the call" -
+        # the half of the surface a bundle never shows, and the reason every parameter list this
+        # estate produced was guessed from a name. Truncated: a flow file is evidence, not a store.
+        "request_body": (flow.request.get_text(strict=False) or "")[:2000],
+        "query": dict(flow.request.query),
         "response_headers": dict(resp.headers) if resp else {},
         "response_preview": (resp.get_text(strict=False) or "")[:400] if resp else "",
     }
